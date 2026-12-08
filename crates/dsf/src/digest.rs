@@ -190,13 +190,16 @@ impl Digest {
         if !columns.awaiting.is_empty() {
             counts.push(format!("{} awaiting approval", columns.awaiting.len()));
         }
-        let title = if counts.is_empty() {
-            "dsf: nothing finished".to_owned()
-        } else {
-            format!("dsf: {}", counts.join(", "))
-        };
-
         let warnings = self.warnings(tz);
+        // The title is all a chat notification shows, so it has to say when
+        // something needs a person.
+        if counts.is_empty() {
+            counts.push("nothing finished".to_owned());
+        }
+        if !warnings.is_empty() {
+            counts.push(count(warnings.len(), "warning", "warnings"));
+        }
+        let title = format!("dsf: {}", counts.join(", "));
 
         let sections = [
             ("Draft PRs", published),
@@ -617,7 +620,7 @@ mod tests {
         let summary = Digest::load(&store, now)
             .unwrap()
             .summarise(&config(), &london());
-        assert_eq!(summary.title, "dsf: nothing finished");
+        assert_eq!(summary.title, "dsf: nothing finished, 1 warning");
         // The first digest looks back a day.
         assert_eq!(summary.period, "Since Mon 19 Oct 07:00 (Europe/London)");
         assert_eq!(
@@ -639,8 +642,55 @@ mod tests {
                 "claiming is paused (maintenance); `dsf unpause` restarts it"
             ]
         );
+        assert_eq!(summary.title, "dsf: nothing finished, 2 warnings");
         // Never more than a week back.
         assert_eq!(summary.period, "Since Tue 13 Oct 07:00 (Europe/London)");
+    }
+
+    #[test]
+    fn the_title_counts_warning_lines() {
+        let title = |store: &Store| {
+            Digest::load(store, at("2026-10-20T06:00:00Z"))
+                .unwrap()
+                .summarise(&config(), &london())
+                .title
+        };
+
+        let mut store = Store::open_in_memory().unwrap();
+        tick(&mut store, "2026-10-20T05:55:00Z");
+        assert_eq!(title(&store), "dsf: nothing finished");
+
+        // A problem that happened many times is one warning.
+        for minute in 0..20 {
+            store
+                .problem(
+                    "repo octo/gone is missing",
+                    at("2026-10-20T01:00:00Z") + std::time::Duration::from_secs(minute * 60),
+                )
+                .unwrap();
+        }
+        assert_eq!(title(&store), "dsf: nothing finished, 1 warning");
+
+        // Past the cap, the "and N other problem(s)" line is one more.
+        for n in 0..MAX_PROBLEMS + 2 {
+            store
+                .problem(&format!("distinct problem {n}"), at("2026-10-20T02:00:00Z"))
+                .unwrap();
+        }
+        assert_eq!(
+            title(&store),
+            format!("dsf: nothing finished, {} warnings", MAX_PROBLEMS + 1)
+        );
+
+        let mut store = night();
+        store
+            .problem("octo/calc#7: GitHub said 502", at("2026-10-20T01:00:00Z"))
+            .unwrap();
+        store.kv_set(PAUSED, "maintenance").unwrap();
+        assert_eq!(
+            title(&store),
+            "dsf: 2 draft PRs, 2 blocked, 1 awaiting approval, 2 warnings"
+        );
     }
 
     #[test]

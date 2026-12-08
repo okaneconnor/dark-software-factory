@@ -385,7 +385,7 @@ fn digest_prints_without_a_webhook_and_records_when_it_went_out() {
     };
     let preview = digest(true);
     assert!(
-        preview.starts_with("dsf: nothing finished\nSince "),
+        preview.starts_with("dsf: nothing finished, 1 warning\nSince "),
         "{preview}"
     );
     assert!(
